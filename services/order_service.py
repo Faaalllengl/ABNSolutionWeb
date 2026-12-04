@@ -18,8 +18,8 @@ def update_order(conn, order_id: int, payload: Mapping[str, Any]) -> None:
         raise ValueError("Выбранный клиент не найден")
 
     conn.execute(
-        "UPDATE orders SET name=?, order_date=?, status=?, client_id=?, contract_number=?, contract_date=?, delivery_city=?, packing=? WHERE order_id=?",
-        (normalized["name"], normalized["order_date"], normalized["status"], client_id,
+        "UPDATE orders SET name=?, order_date=?, client_id=?, contract_number=?, contract_date=?, delivery_city=?, packing=? WHERE order_id=?",
+        (normalized["name"], normalized["order_date"], client_id,
          normalized["contract_number"], normalized["contract_date"], normalized["delivery_city"],
          normalized["packing"], order_id),
     )

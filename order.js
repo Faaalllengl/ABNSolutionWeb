@@ -3,7 +3,6 @@ let identificationSelection = new Set();
 const showToast = (message) => { toast.textContent = message; toast.classList.add('show'); clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => toast.classList.remove('show'), 3200); };
 const money = (n) => `$${Number(n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const statusLabel = (status) => ({completed:'Выполнен', needs_attention:'Требует внимания', in_progress:'В процессе'}[status] || 'В процессе');
 const tableColumns = [
   ['row_number', '№'], ['russian_name', 'Русское название'], ['product_name', 'Английское название'], ['article', 'Артикул'],
   ['quantity', 'Количество'], ['unit_price_usd', 'Цена USD'], ['total_price_usd', 'Сумма USD'], ['unit_weight_kg', 'Вес, кг'],
@@ -42,12 +41,11 @@ function filteredItems() {
   return items;
 }
 
-function renderStats() {
+function renderDocumentSummary() {
   const docs = order.documents || [];
   const has = (type) => docs.some((d) => d.document_type === type);
   const hasContract = has('contract_original') || has('contract_signed');
   const missing = [['contract', hasContract], ['invoice', has('invoice')], ['packing', has('packing')], ['gtd', has('gtd')]].filter(([, ok]) => !ok).length;
-  qs('#orderStats').innerHTML = `<div class="stat-card"><span class="stat-icon ${order.status === 'completed' ? 'green' : 'orange'}">●</span><p class="stat-label">Статус заказа</p><strong class="stat-value small-value">${statusLabel(order.status)}</strong></div><div class="stat-card"><span class="stat-icon blue">Б</span><p class="stat-label">Бухгалтерия</p><strong class="stat-value small-value">${order.accountant_exported_at ? 'Передано' : 'Не передано'}</strong></div><div class="stat-card"><span class="stat-icon purple">Ю</span><p class="stat-label">Юрист</p><strong class="stat-value small-value">${order.lawyer_exported_at ? 'Передано' : 'Не передано'}</strong></div>`;
   const documentsSummary = qs('#documentsSummary');
   documentsSummary.textContent = missing ? `Не хватает ${missing}` : 'Комплект собран';
   documentsSummary.classList.toggle('is-complete', missing === 0);
@@ -214,9 +212,9 @@ async function translateOrder() {
 
 async function save() {
   const button = qs('#saveOrder'); button.disabled = true;
-  order.name = qs('#orderName').value; order.order_date = qs('#orderDate').value; order.status = qs('#orderStatus').value; order.client_id = qs('#orderClient').value ? Number(qs('#orderClient').value) : null; order.contract_number = qs('#contractNumber').value.trim(); order.contract_date = qs('#contractDate').value; order.delivery_city = qs('#deliveryCity').value.trim() || 'Уральск'; order.packing = qs('#packing').value.trim() || 'Коробка';
+  order.name = qs('#orderName').value; order.order_date = qs('#orderDate').value; order.client_id = qs('#orderClient').value ? Number(qs('#orderClient').value) : null; order.contract_number = qs('#contractNumber').value.trim(); order.contract_date = qs('#contractDate').value; order.delivery_city = qs('#deliveryCity').value.trim() || 'Уральск'; order.packing = qs('#packing').value.trim() || 'Коробка';
   const response = await fetch(`/api/orders/${order.order_id}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(order)}); button.disabled = false;
-  if (!response.ok) { showToast('Не удалось сохранить изменения'); return; } qs('#saveState').textContent = 'Сохранено только что'; showToast('Изменения сохранены'); renderStats();
+  if (!response.ok) { showToast('Не удалось сохранить изменения'); return; } qs('#saveState').textContent = 'Сохранено только что'; showToast('Изменения сохранены'); renderDocumentSummary();
 }
 
 async function generateDocuments() {
@@ -240,8 +238,8 @@ async function uploadDocument(file) {
 async function init() {
   const id = new URLSearchParams(location.search).get('id'); if (!id) return showToast('Не указан заказ');
   const response = await fetch(`/api/orders/${id}`); if (!response.ok) return showToast('Заказ не найден'); order = await response.json();
-  qs('#orderTitle').textContent = order.name; qs('#breadcrumbName').textContent = order.name; qs('#orderNumber').textContent = `#${order.order_number}`; qs('#orderName').value = order.name; qs('#orderDate').value = order.order_date || ''; qs('#orderStatus').value = order.status; qs('#contractNumber').value = order.contract_number || ''; qs('#contractDate').value = order.contract_date || ''; qs('#deliveryCity').value = order.delivery_city || 'Уральск'; qs('#packing').value = order.packing || 'Коробка';
-  await loadClients(); renderStats(); renderItems(); renderTasks();
+  qs('#orderTitle').textContent = order.name; qs('#breadcrumbName').textContent = order.name; qs('#orderNumber').textContent = `#${order.order_number}`; qs('#orderName').value = order.name; qs('#orderDate').value = order.order_date || ''; qs('#contractNumber').value = order.contract_number || ''; qs('#contractDate').value = order.contract_date || ''; qs('#deliveryCity').value = order.delivery_city || 'Уральск'; qs('#packing').value = order.packing || 'Коробка';
+  await loadClients(); renderDocumentSummary(); renderItems(); renderTasks();
 }
 
 qs('#backButton').addEventListener('click', () => location.href='index.html'); qs('#saveOrder').addEventListener('click', save); qs('#generateDocuments').addEventListener('click', generateDocuments); qs('#translateOrder').addEventListener('click', translateOrder);

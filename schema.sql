@@ -66,7 +66,6 @@ CREATE TABLE IF NOT EXISTS orders (
     name TEXT NOT NULL,
     order_date TEXT,
     added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    status TEXT NOT NULL DEFAULT 'needs_attention' CHECK (status IN ('needs_attention', 'in_progress', 'completed')),
     total_price_usd NUMERIC NOT NULL DEFAULT 0 CHECK (total_price_usd >= 0),
     folder_path TEXT,
     client_id INTEGER REFERENCES clients(client_id),
@@ -74,8 +73,6 @@ CREATE TABLE IF NOT EXISTS orders (
     contract_date TEXT,
     delivery_city TEXT NOT NULL DEFAULT 'Уральск',
     packing TEXT NOT NULL DEFAULT 'Коробка',
-    accountant_exported_at TEXT,
-    lawyer_exported_at TEXT,
     UNIQUE(supplier_id, order_number)
 );
 

@@ -14,7 +14,7 @@ class ServiceTests(unittest.TestCase):
             """
             CREATE TABLE clients (client_id INTEGER PRIMARY KEY);
             CREATE TABLE orders (
-                order_id INTEGER PRIMARY KEY, name TEXT, order_date TEXT, status TEXT,
+                order_id INTEGER PRIMARY KEY, name TEXT, order_date TEXT,
                 client_id INTEGER, contract_number TEXT, contract_date TEXT,
                 delivery_city TEXT, packing TEXT, total_price_usd REAL
             );
@@ -33,7 +33,7 @@ class ServiceTests(unittest.TestCase):
                 oktru_code TEXT, is_unconfirmed INTEGER
             );
             INSERT INTO clients VALUES (1);
-            INSERT INTO orders VALUES (10, 'Old', '2026-09-01', 'in_progress', 1, '1', '2026-09-01', 'Уральск', 'Коробка', 0);
+            INSERT INTO orders VALUES (10, 'Old', '2026-09-01', 1, '1', '2026-09-01', 'Уральск', 'Коробка', 0);
             INSERT INTO order_items VALUES (20, 10, 'Washer', NULL, 1, 5, 5, NULL, NULL, NULL, NULL);
             INSERT INTO parts VALUES (30, 'GP-1', 'Washer', NULL, NULL, NULL, NULL, 1);
             """
@@ -46,7 +46,6 @@ class ServiceTests(unittest.TestCase):
         update_order(self.conn, 10, {
             "name": "New",
             "order_date": "2026-09-06",
-            "status": "completed",
             "client_id": 1,
             "contract_number": "2",
             "contract_date": "2026-09-06",

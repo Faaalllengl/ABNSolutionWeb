@@ -12,7 +12,6 @@ class ValidationError(ValueError):
     """A user-correctable validation error."""
 
 
-ALLOWED_ORDER_STATUSES = {"in_progress", "completed", "needs_attention"}
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
@@ -62,9 +61,6 @@ def validate_iso_date(value: Any, field: str, *, required: bool = False) -> str 
 def validate_order_update(payload: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
         raise ValidationError("Ожидался JSON-объект заказа")
-    status = optional_text(payload, "status", "in_progress")
-    if status not in ALLOWED_ORDER_STATUSES:
-        raise ValidationError("Недопустимый статус заказа")
     client_id = payload.get("client_id") or None
     if client_id is not None:
         try:
@@ -115,7 +111,6 @@ def validate_order_update(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "name": require_text(payload, "name", label="Название"),
         "order_date": validate_iso_date(payload.get("order_date"), "Дата заказа"),
-        "status": status,
         "client_id": client_id,
         "contract_number": optional_text(payload, "contract_number") or None,
         "contract_date": validate_iso_date(payload.get("contract_date"), "Дата контракта"),

@@ -167,6 +167,9 @@ def ensure_schema():
         for column, definition in order_defaults.items():
             if column not in order_columns:
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+        for column in ("status", "accountant_exported_at", "lawyer_exported_at"):
+            if column in order_columns:
+                conn.execute(f"ALTER TABLE orders DROP COLUMN {column}")
         columns = {row[1] for row in conn.execute("PRAGMA table_info(order_items)")}
         item_info = {row[1]: row for row in conn.execute("PRAGMA table_info(order_items)")}
         needs_rebuild = any(item_info.get(column, (None, None, None, 0))[3] for column in ("unit_weight_kg", "total_weight_kg", "tnved_code"))
@@ -1202,7 +1205,7 @@ class Handler(BaseHTTPRequestHandler):
                 shutil.copy2(temp, original_path)
                 total = round(sum(item["total_price_usd"] for item in rows), 2)
                 cursor = conn.execute(
-                    "INSERT INTO orders (supplier_id, order_number, name, order_date, status, total_price_usd, folder_path, client_id, contract_number, contract_date, delivery_city, packing) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO orders (supplier_id, order_number, name, order_date, total_price_usd, folder_path, client_id, contract_number, contract_date, delivery_city, packing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (supplier["supplier_id"], order_number, safe_name, datetime.now().date().isoformat(), total, str(order_folder), client_id, contract_number, contract_date, delivery_city, packing),
                 )
                 order_id = cursor.lastrowid

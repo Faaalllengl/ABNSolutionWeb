@@ -10,8 +10,6 @@ const showToast = (message) => {
   window.toastTimer = setTimeout(() => toast.classList.remove('show'), 2800);
 };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const orderStatus = (status) => ({completed: ['status-done', 'Выполнен'], needs_attention: ['status-progress', 'Требует внимания'], in_progress: ['status-progress', 'В работе']}[status] || ['status-progress', 'В работе']);
-
 const TASKS_STORAGE_KEY = 'abn-dashboard-tasks';
 const taskList = qs('#taskList');
 const taskForm = qs('#taskForm');
@@ -138,9 +136,8 @@ async function loadOrders() {
   ({ orders } = await response.json());
   const table = qs('#ordersTable');
   table.innerHTML = orders.map((order) => {
-    const [statusClass, statusText] = orderStatus(order.status);
-    return `<tr data-search="${esc(`${order.order_number} ${order.name} ${order.total_price_usd}`)}"><td><div class="order-cell"><span class="order-number">#${esc(order.order_number)}</span><span class="order-name">${esc(order.name)}</span></div></td><td><span class="supplier-name"><i class="mini-logo">G</i> ${esc(order.supplier_name)}</span></td><td>${new Date(order.added_at.replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU')}</td><td class="money">$${Number(order.total_price_usd).toLocaleString('en-US', {minimumFractionDigits: 2})}</td><td><span class="status ${statusClass}"><i></i>${statusText}</span></td><td><button class="row-arrow" title="Открыть заказ" aria-label="Открыть заказ" data-order-id="${order.order_id}">›</button></td><td><button class="order-delete" title="Удалить заказ" aria-label="Удалить заказ" data-delete-order="${order.order_id}">×</button></td></tr>`;
-  }).join('') || '<tr><td colspan="7" class="empty-state">Заказов пока нет</td></tr>';
+    return `<tr data-search="${esc(`${order.order_number} ${order.name} ${order.total_price_usd}`)}"><td><div class="order-cell"><span class="order-number">#${esc(order.order_number)}</span><span class="order-name">${esc(order.name)}</span></div></td><td><span class="supplier-name"><i class="mini-logo">G</i> ${esc(order.supplier_name)}</span></td><td>${new Date(order.added_at.replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU')}</td><td class="money">$${Number(order.total_price_usd).toLocaleString('en-US', {minimumFractionDigits: 2})}</td><td><button class="row-arrow" title="Открыть заказ" aria-label="Открыть заказ" data-order-id="${order.order_id}">›</button></td><td><button class="order-delete" title="Удалить заказ" aria-label="Удалить заказ" data-delete-order="${order.order_id}">×</button></td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty-state">Заказов пока нет</td></tr>';
   table.querySelectorAll('[data-order-id]').forEach((button) => button.addEventListener('click', () => { window.location.href = `order.html?id=${button.dataset.orderId}`; }));
   table.querySelectorAll('[data-delete-order]').forEach((button) => button.addEventListener('click', async (event) => {
     event.stopPropagation();

@@ -8,7 +8,6 @@ class ValidationTests(unittest.TestCase):
         payload = {
             "name": "Тестовый заказ",
             "order_date": "2026-09-06",
-            "status": "in_progress",
             "client_id": 1,
             "contract_number": "01326",
             "contract_date": "2026-09-06",
@@ -27,9 +26,9 @@ class ValidationTests(unittest.TestCase):
         }]))["items"][0]
         self.assertEqual(item["total_price_usd"], 21.11)
 
-    def test_invalid_status_is_rejected(self):
-        with self.assertRaises(ValidationError):
-            validate_order_update(self.valid_order(status="deleted"))
+    def test_order_status_is_not_part_of_normalized_order(self):
+        normalized = validate_order_update(self.valid_order(status="deleted"))
+        self.assertNotIn("status", normalized)
 
     def test_invalid_numbers_and_dates_are_rejected(self):
         with self.assertRaises(ValidationError):
