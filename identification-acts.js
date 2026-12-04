@@ -29,10 +29,9 @@ async function loadActs() {
   qs('#actsBody').innerHTML = data.acts.map((act) => `<tr>
     <td><button class="act-open-link" data-open-act="${act.act_id}">${esc(act.name)}</button></td>
     <td>${act.part_count} поз.</td>
-    <td>${act.file_name ? `<a href="/api/identification-acts/${act.act_id}/file" target="_blank" rel="noopener">${esc(act.file_name)}</a>` : '<span class="muted">Не прикреплён</span>'}</td>
     <td>${new Date(`${act.created_at.replace(' ', 'T')}Z`).toLocaleDateString('ru-RU')}</td>
     <td><button class="row-arrow" data-open-act="${act.act_id}" aria-label="Открыть акт">→</button></td>
-  </tr>`).join('') || '<tr><td colspan="5" class="empty-state">Актов пока нет. Создайте первый акт кнопкой выше.</td></tr>';
+  </tr>`).join('') || '<tr><td colspan="4" class="empty-state">Актов пока нет. Создайте первый акт кнопкой выше.</td></tr>';
 }
 
 function showActView(showDetail) {
@@ -45,9 +44,6 @@ async function openAct(actId) {
   currentActId = act.act_id;
   qs('#actTitle').textContent = act.name;
   qs('#deleteAct').dataset.actId = act.act_id;
-  qs('#actFileLine').innerHTML = act.file_name
-    ? `Файл акта: <a href="/api/identification-acts/${act.act_id}/file" target="_blank" rel="noopener">${esc(act.file_name)}</a>`
-    : '<span class="muted">Файл к акту не прикреплён</span>';
   qs('#actPartsBody').innerHTML = act.parts.map((part) => `<tr>
     <td><b class="article-value">${esc(part.article)}</b></td>
     <td>${esc(part.russian_name || part.original_name || '—')}</td>
@@ -57,15 +53,9 @@ async function openAct(actId) {
   showActView(true);
 }
 
-async function uploadActFile(actId, file) {
-  const form = new FormData();
-  form.append('file', file);
-  await api(`/api/identification-acts/${actId}/file`, {method: 'POST', body: form});
-}
-
 qs('#createAct').addEventListener('click', () => {
   qs('#createActForm').reset();
-  qs('#actFileName').textContent = 'Можно прикрепить PDF, документ, таблицу или изображение';
+  qs('#actFileName').textContent = 'Название выбранного файла будет сохранено';
   qs('#createActError').textContent = '';
   setModal(qs('#createActModal'), true);
 });
@@ -73,7 +63,7 @@ qs('#closeCreateAct').addEventListener('click', () => setModal(qs('#createActMod
 qs('#cancelCreateAct').addEventListener('click', () => setModal(qs('#createActModal'), false));
 qs('#createActModal').addEventListener('click', (event) => { if (event.target === qs('#createActModal')) setModal(qs('#createActModal'), false); });
 qs('#createActForm input[type="file"]').addEventListener('change', (event) => {
-  qs('#actFileName').textContent = event.target.files[0]?.name || 'Можно прикрепить PDF, документ, таблицу или изображение';
+  qs('#actFileName').textContent = event.target.files[0]?.name || 'Название выбранного файла будет сохранено';
 });
 qs('#createActForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -82,9 +72,9 @@ qs('#createActForm').addEventListener('submit', async (event) => {
   qs('#createActError').textContent = '';
   try {
     const form = new FormData(event.currentTarget);
-    const result = await api('/api/identification-acts', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: form.get('name')})});
     const file = form.get('file');
-    if (file?.size) await uploadActFile(result.act_id, file);
+    if (!file?.name) throw new Error('Выберите файл акта');
+    const result = await api('/api/identification-acts', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: file.name})});
     setModal(qs('#createActModal'), false);
     await loadActs();
     await openAct(result.act_id);

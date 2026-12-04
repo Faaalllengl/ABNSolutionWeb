@@ -119,8 +119,6 @@ CREATE TABLE IF NOT EXISTS order_tasks (
 CREATE TABLE IF NOT EXISTS identification_acts (
     act_id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    file_name TEXT,
-    file_path TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

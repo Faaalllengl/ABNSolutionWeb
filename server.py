@@ -131,8 +131,6 @@ def ensure_schema():
         conn.execute("""CREATE TABLE IF NOT EXISTS identification_acts (
             act_id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
-            file_name TEXT,
-            file_path TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS identification_act_parts (
@@ -801,37 +799,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/identification-acts":
             with db_connection() as conn:
                 acts = [dict(row) for row in conn.execute(
-                    """SELECT a.act_id, a.name, a.file_name, a.created_at, COUNT(ap.part_id) part_count
+                    """SELECT a.act_id, a.name, a.created_at, COUNT(ap.part_id) part_count
                        FROM identification_acts a LEFT JOIN identification_act_parts ap ON ap.act_id=a.act_id
                        GROUP BY a.act_id ORDER BY a.created_at DESC, a.act_id DESC"""
                 )]
             self.send_json({"acts": acts})
             return
-        act_file_match = re.fullmatch(r"/api/identification-acts/(\d+)/file", path)
-        if act_file_match:
-            with db_connection() as conn:
-                act = conn.execute("SELECT file_name, file_path FROM identification_acts WHERE act_id=?", (int(act_file_match.group(1)),)).fetchone()
-            if not act or not act["file_path"]:
-                self.send_json({"error": "Файл акта не найден"}, 404)
-                return
-            file_path = Path(act["file_path"]).resolve()
-            if IDENTIFICATION_ACTS_DIR.resolve() not in file_path.parents or not file_path.is_file():
-                self.send_json({"error": "Файл акта недоступен"}, 404)
-                return
-            body = file_path.read_bytes()
-            content_type = "application/pdf" if file_path.suffix.lower() == ".pdf" else "application/octet-stream"
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{urllib.parse.quote(act['file_name'])}")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
         act_match = re.fullmatch(r"/api/identification-acts/(\d+)", path)
         if act_match:
             act_id = int(act_match.group(1))
             with db_connection() as conn:
-                act = conn.execute("SELECT * FROM identification_acts WHERE act_id=?", (act_id,)).fetchone()
+                act = conn.execute("SELECT act_id, name, created_at FROM identification_acts WHERE act_id=?", (act_id,)).fetchone()
                 if not act:
                     self.send_json({"error": "Акт идентификации не найден"}, 404)
                     return
@@ -941,9 +919,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/identification-acts":
             try:
-                name = str(read_json_body(self).get("name", "")).strip()
+                name = str(read_json_body(self).get("name", "")).strip().replace("\\", "/").rsplit("/", 1)[-1]
                 if not name:
                     self.send_json({"error": "Укажите название акта"}, 400)
+                    return
+                if len(name) > 240:
+                    self.send_json({"error": "Название акта не должно превышать 240 символов"}, 400)
                     return
                 with db_connection() as conn:
                     cursor = conn.execute("INSERT INTO identification_acts (name) VALUES (?)", (name,))
@@ -951,39 +932,6 @@ class Handler(BaseHTTPRequestHandler):
                     act_id = cursor.lastrowid
                 self.send_json({"ok": True, "act_id": act_id})
             except Exception as error:
-                self.send_json({"error": str(error)}, 400)
-            return
-        act_file_match = re.fullmatch(r"/api/identification-acts/(\d+)/file", path)
-        if act_file_match:
-            act_id = int(act_file_match.group(1))
-            form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
-            upload = form["file"] if "file" in form else None
-            if upload is None or not getattr(upload, "filename", None):
-                self.send_json({"error": "Выберите файл акта"}, 400)
-                return
-            try:
-                original_name = Path(upload.filename).name
-                suffix = Path(original_name).suffix.lower()
-                if suffix not in {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png"}:
-                    raise ValidationError("Поддерживаются PDF, DOC, DOCX, XLS, XLSX и изображения")
-                validate_upload(original_name, int(self.headers.get("Content-Length", 0) or 0), extension=suffix)
-                with db_connection() as conn:
-                    act = conn.execute("SELECT file_path FROM identification_acts WHERE act_id=?", (act_id,)).fetchone()
-                    if not act:
-                        self.send_json({"error": "Акт идентификации не найден"}, 404)
-                        return
-                    IDENTIFICATION_ACTS_DIR.mkdir(exist_ok=True)
-                    filename = f"act-{act_id}-{uuid.uuid4().hex[:8]}-{safe_filename(original_name)}"
-                    destination = IDENTIFICATION_ACTS_DIR / filename
-                    destination.write_bytes(upload.file.read())
-                    conn.execute("UPDATE identification_acts SET file_name=?, file_path=? WHERE act_id=?", (original_name, str(destination), act_id))
-                    conn.commit()
-                if act["file_path"]:
-                    old_path = Path(act["file_path"]).resolve()
-                    if IDENTIFICATION_ACTS_DIR.resolve() in old_path.parents:
-                        old_path.unlink(missing_ok=True)
-                self.send_json({"ok": True, "file_name": original_name})
-            except (ValidationError, OSError, ValueError) as error:
                 self.send_json({"error": str(error)}, 400)
             return
         act_parts_match = re.fullmatch(r"/api/identification-acts/(\d+)/parts", path)
@@ -1393,16 +1341,12 @@ class Handler(BaseHTTPRequestHandler):
         if act_match:
             act_id = int(act_match.group(1))
             with db_connection() as conn:
-                act = conn.execute("SELECT file_path FROM identification_acts WHERE act_id=?", (act_id,)).fetchone()
+                act = conn.execute("SELECT act_id FROM identification_acts WHERE act_id=?", (act_id,)).fetchone()
                 if not act:
                     self.send_json({"error": "Акт идентификации не найден"}, 404)
                     return
                 conn.execute("DELETE FROM identification_acts WHERE act_id=?", (act_id,))
                 conn.commit()
-            if act["file_path"]:
-                file_path = Path(act["file_path"]).resolve()
-                if IDENTIFICATION_ACTS_DIR.resolve() in file_path.parents:
-                    file_path.unlink(missing_ok=True)
             self.send_json({"ok": True})
             return
         order_match = re.fullmatch(r"/api/orders/(\d+)", urlparse(self.path).path)
