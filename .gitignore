@@ -31,7 +31,7 @@ ClientsBase/
 Great Plains/
 IdentificationActs/
 BaseUpdate/
-DockGeneratorModule/
+DockGeneratorModule/local-private/
 
 # Local indexes, sessions, and workspace state
 .repowise/

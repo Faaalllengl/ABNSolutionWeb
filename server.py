@@ -288,6 +288,11 @@ def clean_cell(value):
     return "" if value is None else str(value).strip()
 
 
+def multiline_value(value, line_number):
+    lines = [line.strip() for line in str(value or "").splitlines() if line.strip()]
+    return lines[line_number] if line_number < len(lines) else ""
+
+
 def article_key(value):
     text = re.sub(r"\s+", "", clean_cell(value))
     if isinstance(value, float) and value.is_integer():
@@ -512,7 +517,7 @@ def preserve_xlsx_drawings(template_path, output_path):
 
 
 def generate_invoice(order, items, client, output_path):
-    template = find_template("*Инвойс*GOLMAX01326*.xlsx")
+    template = find_template("invoice_template.xlsx")
     workbook = load_workbook(template)
     sheet = workbook.active
     count = len(items)
@@ -555,7 +560,7 @@ def generate_invoice(order, items, client, output_path):
 
 
 def generate_packing_list(order, items, client, output_path):
-    template = find_template("*упаковочный лист*GOLMAX01326*.xlsx")
+    template = find_template("packing_list_template.xlsx")
     workbook = load_workbook(template)
     sheet = workbook.active
     for merged in ("D16:D83", "A84:F84", "A85:G85"):
@@ -626,45 +631,12 @@ def replace_docx_text(document, replacements):
         replace_paragraph(paragraph)
     for table in document.tables:
         visit_table(table)
-
-
-def replace_contract_amount_text(document, replacement):
-    """Replace the template's English amount and its words dynamically."""
-    def replace_paragraph(paragraph):
-        runs = paragraph.runs
-        if not runs:
-            return
-        original = "".join(run.text or "" for run in runs)
-        updated = original
-        marker = " USD ("
-        while marker in updated:
-            marker_start = updated.find(marker)
-            start = marker_start - 1
-            while start >= 0 and (updated[start].isdigit() or updated[start] in ",."):
-                start -= 1
-            start += 1
-            end = updated.find(").", marker_start)
-            candidate = updated[marker_start:end] if end >= 0 else ""
-            if end < 0 or "US dollars and" not in candidate:
-                break
-            updated = updated[:start] + replacement + updated[end + 2:]
-        if updated != original:
-            runs[0].text = updated
-            for run in runs[1:]:
-                run.text = ""
-
-    def visit_table(table):
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    replace_paragraph(paragraph)
-                for nested in cell.tables:
-                    visit_table(nested)
-
-    for paragraph in document.paragraphs:
-        replace_paragraph(paragraph)
-    for table in document.tables:
-        visit_table(table)
+    for section in document.sections:
+        for story in (section.header, section.footer, section.first_page_header, section.first_page_footer):
+            for paragraph in story.paragraphs:
+                replace_paragraph(paragraph)
+            for table in story.tables:
+                visit_table(table)
 
 
 def compact_contract_header(cell):
@@ -689,7 +661,7 @@ def set_docx_cell_text(cell, value):
 
 
 def generate_contract(order, items, client, output_path):
-    document = Document(find_template("*Контракт между*АБН Технологии*.docx"))
+    document = Document(find_template("contract_template.docx"))
     total = round(sum(float(item.get("total_price_usd") or 0) for item in items), 2)
     total_ru, total_en = money_words(total)
     date_ru = format_date_ru(order["contract_date"])
@@ -698,33 +670,30 @@ def generate_contract(order, items, client, output_path):
     date_en_header = format_date_en_contract(order["contract_date"])
     city = clean_cell(order["delivery_city"]) or "Уральск"
     replacements = {
-        "01326": clean_cell(order["contract_number"]),
-        "24.07.2026": date_ru,
-        "«24» июля 2026 г.": date_ru_header,
-        "July 24th, 2026": date_en_header,
-        "Шесть тысяч двадцать девять долларов США 11 центов": total_ru,
-        "Six thousand twenty-nine US dollars and eleven cents.": total_en,
-        "6 029,11": f"{total:,.2f}".replace(",", " ").replace(".", ","),
-        "6,029.11": f"{total:,.2f}",
-        "Уральск": city,
-        "Uralsk": city,
-        "ТОО «АБН Технологии»": client["name_ru"],
-        "«ABN Technologies» LLP": client["name_en"],
-        "090009, Республика Казахстан, г. Уральск, ул. Жангир хана 35/6": "__CLIENT_ADDRESS_RU__",
-        "090009, 35/6, Zhangir Khan Street, Uralsk city, Republic of Kazakhstan": "__CLIENT_ADDRESS_EN__",
-        "БИН 140440025215": client["bin_ru"],
-        "BIN 140440025215": client["bin_en"],
-        "ИИК KZ34722S000014712481\nАО «KaspiBank»\nSWIFT: CASPKZKA": "__CLIENT_BANK_RU__",
-        "Account:KZ34722S000014712481\nKaspi Bank JSC\nSWIFT CASPKZKA": "__CLIENT_BANK_EN__",
+        "{{CONTRACT_NUMBER}}": clean_cell(order["contract_number"]),
+        "{{CONTRACT_DATE_RU}}": date_ru,
+        "{{CONTRACT_DATE_RU_HEADER}}": date_ru_header,
+        "{{CONTRACT_DATE_EN_HEADER}}": date_en_header,
+        "{{TOTAL_AMOUNT_RU}}": total_ru,
+        "{{TOTAL_AMOUNT_EN}}": f"{total:,.2f} USD ({total_en})",
+        "{{TOTAL_NUM_RU}}": f"{total:,.2f}".replace(",", " ").replace(".", ","),
+        "{{TOTAL_NUM_EN}}": f"{total:,.2f}",
+        "{{CITY_RU}}": city,
+        "{{CITY_EN}}": city,
+        "{{CLIENT_NAME_RU}}": client["name_ru"],
+        "{{CLIENT_NAME_EN}}": client["name_en"],
+        "{{CLIENT_ADDRESS_RU}}": client["address_ru"],
+        "{{CLIENT_ADDRESS_EN}}": client["address_en"],
+        "{{CLIENT_BIN_RU}}": client["bin_ru"],
+        "{{CLIENT_BIN_EN}}": client["bin_en"],
+        "{{CLIENT_BANK_RU_1}}": multiline_value(client["bank_ru"], 0),
+        "{{CLIENT_BANK_RU_2}}": multiline_value(client["bank_ru"], 1),
+        "{{CLIENT_BANK_RU_3}}": multiline_value(client["bank_ru"], 2),
+        "{{CLIENT_BANK_EN_1}}": multiline_value(client["bank_en"], 0),
+        "{{CLIENT_BANK_EN_2}}": multiline_value(client["bank_en"], 1),
+        "{{CLIENT_BANK_EN_3}}": multiline_value(client["bank_en"], 2),
     }
     replace_docx_text(document, replacements)
-    replace_contract_amount_text(document, f"{total:,.2f} USD ({total_en})")
-    replace_docx_text(document, {
-        "__CLIENT_ADDRESS_RU__": client["address_ru"],
-        "__CLIENT_ADDRESS_EN__": client["address_en"],
-        "__CLIENT_BANK_RU__": client["bank_ru"],
-        "__CLIENT_BANK_EN__": client["bank_en"],
-    })
     compact_contract_header(document.tables[0].cell(0, 2))
     appendix = document.tables[1]
     capacity = len(appendix.rows) - 4
