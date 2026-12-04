@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>ABN Solution — Заказ</title><link rel="stylesheet" href="styles.css"></head>
+  <body class="order-page">
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar"><div class="brand-mark" aria-label="ABN Solution">ABN<span>.</span></div><nav class="main-nav" aria-label="Основная навигация"><button class="nav-item" data-route="index.html" title="Главная"><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-label">Главная</span></button><button class="nav-item" data-route="base.html" title="База запчастей"><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-label">База</span></button><button class="nav-item" data-route="identification-acts.html" title="Акты идентификации"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Акты идентификации</span></button></nav><div class="sidebar-bottom"><button class="collapse-button" id="collapseSidebar"><span aria-hidden="true">‹</span><span class="nav-label">Свернуть</span></button></div></aside>
+      <main class="main-content">
+        <header class="topbar"><div><p class="eyebrow">GREAT PLAINS / ЗАКАЗ</p><h1 id="orderTitle">Загрузка заказа…</h1></div><div class="topbar-actions"><button class="outline-button" id="editOrder" type="button" aria-expanded="false" aria-controls="orderMeta">Редактировать</button><button class="outline-button" id="backButton">← К заказам</button><button class="primary-button" id="saveOrder">Сохранить</button></div></header>
+        <div class="breadcrumbs"><a href="index.html">Главная</a><span>›</span><a href="index.html">Great Plains</a><span>›</span><b id="breadcrumbName">Заказ</b></div>
+        <section class="order-meta panel" id="orderMeta" hidden><div class="meta-field"><span>Номер заказа</span><b id="orderNumber">—</b></div><label class="meta-field">Название<input id="orderName"></label><label class="meta-field">Дата заказа<input id="orderDate" type="date"></label><label class="meta-field">Статус<select id="orderStatus"><option value="in_progress">В процессе</option><option value="completed">Выполнен</option><option value="needs_attention">Требует внимания</option></select></label><label class="meta-field">Импортёр и получатель<select id="orderClient"></select></label><label class="meta-field">Номер контракта<input id="contractNumber"></label><label class="meta-field">Дата контракта<input id="contractDate" type="date"></label><label class="meta-field">Город доставки<input id="deliveryCity" value="Уральск"></label><label class="meta-field">Упаковка<input id="packing" value="Коробка"></label></section>
+        <section class="order-workspace">
+          <div class="order-overview panel">
+            <section class="order-main-status" aria-labelledby="mainStatusHeading">
+              <div class="order-documents-heading"><h3 id="mainStatusHeading">Основная информация</h3></div>
+              <div class="order-stats" id="orderStats" aria-label="Статусы заказа"></div>
+            </section>
+            <section class="order-documents-summary" aria-labelledby="documentsHeading">
+              <div class="order-documents-heading"><h3 id="documentsHeading">Документы</h3><strong id="documentsSummary"></strong></div>
+              <div class="doc-status-list" id="docStatuses" aria-label="Состояние документов"></div>
+            </section>
+          </div>
+          <div class="order-actionbar" aria-label="Действия по заказу">
+            <button class="outline-button" id="addTask">＋ Задача</button>
+            <button class="outline-button" id="openIdentificationTargets" type="button">На акт идентификации</button>
+            <details class="order-action-menu">
+              <summary class="outline-button">Документы <span class="disclosure-chevron" aria-hidden="true"></span></summary>
+              <div class="order-action-menu-panel">
+                <button class="tool-button" id="generateDocuments"><span>Сгенерировать документы</span></button>
+                <p class="empty-note" id="generationNote"></p>
+                <button class="tool-button" id="attachContract" data-document-type="contract_signed"><span>Прикрепить подписанный контракт</span></button>
+                <button class="tool-button" id="attachGtd" data-document-type="gtd"><span>Прикрепить ГТД</span></button>
+                <button class="tool-button" id="addPermit" data-document-type="permit"><span>Добавить разрешительный документ</span></button>
+                <input id="hiddenFiles" type="file" hidden>
+              </div>
+            </details>
+            <button class="outline-button" id="translateOrder"><span>Перевести позиции</span></button>
+            <button class="outline-button" id="openFolder">Папка заказа</button>
+          </div>
+          <article class="panel order-items-panel">
+            <div class="panel-heading"><div><p class="eyebrow">СОСТАВ ЗАКАЗА</p><h2>Позиции <span class="sub-count" id="itemsCount"></span></h2></div><span class="attention-hint" id="missingHint"></span></div>
+            <div class="order-table-tools" aria-label="Поиск, фильтры и настройки таблицы">
+              <label class="table-search"><span class="visually-hidden">Поиск по позициям</span><input id="itemsSearch" type="search" placeholder="Поиск по названию, артикулу, коду…"></label>
+              <label class="table-filter"><span>Заполнение</span><select id="itemsCompleteness"><option value="all">Все позиции</option><option value="incomplete">Есть пропуски</option><option value="complete">Заполнены</option></select></label>
+              <label class="table-filter"><span>Акт</span><select id="itemsActFilter"><option value="all">Все</option><option value="has">С актом</option><option value="none">Без акта</option></select></label>
+              <details class="column-settings"><summary class="outline-button">Столбцы <span class="disclosure-chevron" aria-hidden="true"></span></summary><div class="column-settings-panel" id="columnSettings" aria-label="Видимые столбцы"></div></details>
+              <button class="table-reset outline-button" id="resetTableView" type="button">Сбросить</button>
+            </div>
+            <div class="table-wrap order-table-wrap"><table class="items-table"><thead><tr>
+              <th data-column="row_number">№</th>
+              <th data-column="russian_name"><button class="table-sort" type="button" data-sort="russian_name">Русское название</button></th>
+              <th data-column="product_name"><button class="table-sort" type="button" data-sort="product_name">Английское название</button></th>
+              <th data-column="article"><button class="table-sort" type="button" data-sort="article">Артикул</button></th>
+              <th data-column="quantity"><button class="table-sort" type="button" data-sort="quantity">КОЛ-ВО</button></th>
+              <th data-column="unit_price_usd"><button class="table-sort" type="button" data-sort="unit_price_usd">ЦЕНА USD</button></th>
+              <th data-column="total_price_usd"><button class="table-sort" type="button" data-sort="total_price_usd">СУММА USD</button></th>
+              <th data-column="unit_weight_kg"><button class="table-sort" type="button" data-sort="unit_weight_kg">ВЕС, КГ</button></th>
+              <th data-column="tnved_code"><button class="table-sort" type="button" data-sort="tnved_code">ТН ВЭД</button></th>
+              <th data-column="identification_act_names"><button class="table-sort" type="button" data-sort="identification_act_names">АКТ ИДЕНТИФИКАЦИИ</button></th>
+              <th data-column="oktru_code"><button class="table-sort" type="button" data-sort="oktru_code">ОКТРУ</button></th>
+              <th>Действия</th>
+            </tr></thead><tbody id="itemsBody"></tbody></table></div>
+          </article>
+          <details class="order-tasks-panel">
+            <summary>Задачи <span class="sub-count" id="taskCount">0</span></summary>
+            <div class="task-list" id="taskList"></div>
+          </details>
+        </section>
+        <footer class="page-footer"><span>ABN Solution · локальная система управления заказами</span><span id="saveState">Изменения ещё не сохранены</span></footer>
+      </main>
+    </div>
+    <dialog class="identification-dialog" id="identificationDialog" aria-labelledby="identificationDialogTitle">
+      <div class="identification-dialog-card">
+        <header class="identification-dialog-header">
+          <div><h2 id="identificationDialogTitle">Позиции для акта идентификации</h2><p>Отмеченные запчасти сохраняются в общей базе и будут отмечаться в других заказах. Красный цвет — акта ещё нет, зелёный — он прикреплён.</p></div>
+          <button class="modal-close" id="closeIdentificationDialog" type="button" aria-label="Закрыть">×</button>
+        </header>
+        <section class="identification-view" data-identification-view="choose">
+          <div class="identification-mode-list">
+            <button class="identification-mode" type="button" data-identification-mode="manual"><strong>Указать вручную</strong><span>Выбрать нужные позиции заказа кликом по строкам</span><b aria-hidden="true">›</b></button>
+            <button class="identification-mode" type="button" data-identification-mode="file"><strong>Загрузить из файла</strong><span>Сверить артикулы из колонки A файла Excel</span><b aria-hidden="true">›</b></button>
+          </div>
+        </section>
+        <section class="identification-view" data-identification-view="manual" hidden>
+          <label class="identification-search"><span class="visually-hidden">Поиск позиций</span><input id="identificationSearch" type="search" placeholder="Поиск по названию или артикулу"></label>
+          <div class="identification-item-list" id="identificationItemList" role="group" aria-label="Позиции заказа"></div>
+          <footer class="identification-dialog-footer"><span id="identificationSelectionCount">Отмечено: 0</span><div><button class="outline-button" type="button" data-identification-back>Назад</button><button class="primary-button" id="applyIdentificationSelection" type="button">ОК</button></div></footer>
+        </section>
+        <section class="identification-view" data-identification-view="file" hidden>
+          <div class="identification-file-box"><strong>Excel-файл (.xlsx)</strong><span>Артикулы должны находиться в колонке A первого листа. Файл используется только для сверки с позициями этого заказа.</span><input id="identificationExcelFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button class="outline-button" id="chooseIdentificationFile" type="button">Выбрать Excel-файл</button></div>
+          <p class="identification-import-status" id="identificationImportStatus" role="status"></p>
+          <footer class="identification-dialog-footer"><span>Совпавшие позиции будут отмечены в заказе</span><div><button class="outline-button" type="button" data-identification-back>Назад</button></div></footer>
+        </section>
+      </div>
+    </dialog>
+    <div class="toast" id="toast" role="status"></div><script src="navigation.js"></script><script src="order.js"></script>
+  </body>
+</html>

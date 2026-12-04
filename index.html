@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ABN Solution — Главный экран</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand-mark" aria-label="ABN Solution">ABN<span>.</span></div>
+        <nav class="main-nav" aria-label="Основная навигация">
+          <button class="nav-item" data-route="index.html" title="Главная"><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-label">Главная</span></button>
+          <button class="nav-item" data-route="base.html" title="База запчастей"><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-label">База</span></button>
+          <button class="nav-item" data-route="identification-acts.html" title="Акты идентификации"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Акты идентификации</span></button>
+          
+        </nav>
+        <div class="sidebar-bottom">
+          <button class="collapse-button" id="collapseSidebar" title="Свернуть меню"><span aria-hidden="true">‹</span><span class="nav-label">Свернуть</span></button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div><p class="eyebrow">ABN SOLUTION / ОБЗОР</p><h1>Главная</h1></div>
+          <div class="topbar-actions">
+            <label class="search-box" for="orderSearch"><span aria-hidden="true">⌕</span><input id="orderSearch" type="search" placeholder="Поиск по заказам" /></label>
+          </div>
+        </header>
+
+        <section class="dashboard-grid">
+          <article class="panel orders-panel" id="orders">
+            <div class="panel-heading"><div><p class="eyebrow">АКТИВНОСТЬ</p><h2>Последние заказы</h2></div><button class="outline-button" id="openImport">Добавить заказ <span aria-hidden="true">＋</span></button></div>
+            <div class="table-wrap"><table><thead><tr><th>ЗАКАЗ</th><th>ПОСТАВЩИК</th><th>ДАТА ДОБАВЛЕНИЯ</th><th>СУММА</th><th>СТАТУС</th><th></th><th></th></tr></thead><tbody id="ordersTable"></tbody></table></div>
+          </article>
+          <div class="side-panels">
+            <article class="panel tasks-panel"><div class="panel-heading"><div><p class="eyebrow">ЗАДАЧИ</p><h2>Задачи</h2></div><button class="plus-button" id="addTask" type="button" title="Добавить задачу" aria-label="Добавить задачу">+</button></div><form class="task-form" id="taskForm" hidden><input id="taskInput" type="text" maxlength="160" placeholder="Новая задача" aria-label="Новая задача"><button class="task-submit" type="submit">Добавить</button></form><div class="task-list" id="taskList"></div></article>
+          </div>
+        </section>
+        <footer class="page-footer"><span>ABN Solution · локальная система управления заказами</span></footer>
+      </main>
+    </div>
+
+    <div class="modal" id="importModal" aria-hidden="true"><div class="modal-card"><button class="modal-close" id="closeImport" aria-label="Закрыть">×</button><p class="eyebrow">GREAT PLAINS / НОВЫЙ ЗАКАЗ</p><h2>Добавить заказ</h2><p class="modal-caption">Загрузите PDF-прайс производителя и укажите данные контракта для будущих документов.</p><form id="importForm"><label>Название заказа<input name="order_name" placeholder="Например, Запчасти для сеялки" /></label><label>Номер заказа <span class="optional">необязательно</span><input name="order_number" placeholder="Будет создан автоматически" /></label><label>Импортёр и получатель<select name="client_id" id="clientSelect" required><option value="">Загрузка клиентов…</option></select></label><div class="form-grid"><label>Номер контракта<input name="contract_number" placeholder="01326" required /></label><label>Дата контракта<input name="contract_date" type="date" required /></label></div><div class="form-grid"><label>Город доставки<input name="delivery_city" value="Уральск" required /></label><label>Упаковка<input name="packing" value="Коробка" required /></label></div><label class="file-drop">PDF-файл производителя<input name="file" type="file" accept="application/pdf,.pdf" required /><span id="fileName">Выберите файл или перетащите его сюда</span></label><div class="modal-actions"><button type="button" class="text-button" id="cancelImport">Отмена</button><button class="primary-button" type="submit">Создать заказ</button></div><p class="form-error" id="formError"></p></form></div></div>
+    <div class="toast" id="toast" role="status"></div>
+    <script src="navigation.js"></script><script src="app.js"></script>
+  </body>
+</html>

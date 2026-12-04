@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ABN Solution — Акты идентификации</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand-mark" aria-label="ABN Solution">ABN<span>.</span></div>
+        <nav class="main-nav" aria-label="Основная навигация">
+          <button class="nav-item" data-route="index.html" title="Главная"><span class="nav-icon" aria-hidden="true">⌂</span><span class="nav-label">Главная</span></button>
+          <button class="nav-item" data-route="base.html" title="База запчастей"><span class="nav-icon" aria-hidden="true">▦</span><span class="nav-label">База</span></button>
+          <button class="nav-item" data-route="identification-acts.html" title="Акты идентификации"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Акты идентификации</span></button>
+          
+        </nav>
+        <div class="sidebar-bottom"><button class="collapse-button" id="collapseSidebar" title="Свернуть меню"><span aria-hidden="true">‹</span><span class="nav-label">Свернуть</span></button></div>
+      </aside>
+      <main class="main-content">
+        <header class="topbar"><div><p class="eyebrow">ABN SOLUTION / ДОКУМЕНТЫ</p><h1>Акты идентификации</h1></div><div class="topbar-actions"><button class="primary-button" id="createAct">Добавить новый акт <span aria-hidden="true">＋</span></button></div></header>
+        <div class="breadcrumbs"><a href="index.html">Главная</a><span>›</span><b>Акты идентификации</b></div>
+        <section class="panel identification-panel" id="actsView">
+          <div class="panel-heading"><div><p class="eyebrow">РЕЕСТР</p><h3>Сохранённые акты</h3></div><span class="base-count" id="actsCount"></span></div>
+          <div class="table-wrap"><table class="acts-table"><thead><tr><th>НАЗВАНИЕ АКТА</th><th>ЗАПЧАСТИ</th><th>ФАЙЛ</th><th>ДАТА ДОБАВЛЕНИЯ</th><th></th></tr></thead><tbody id="actsBody"></tbody></table></div>
+        </section>
+        <section class="panel identification-panel" id="actView" hidden>
+          <div class="panel-heading"><div><button class="text-button back-to-acts" id="backToActs">← Все акты</button><p class="eyebrow">АКТ ИДЕНТИФИКАЦИИ</p><h3 id="actTitle"></h3></div><button class="outline-button danger-outline" id="deleteAct">Удалить акт</button></div>
+          <div class="act-file-line" id="actFileLine"></div>
+          <div class="act-actions"><button class="outline-button" id="openPartPicker">Добавить запчасть из базы</button><label class="outline-button file-choice">Импортировать из Excel<input id="actExcelFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div>
+          <p class="base-note">Excel: артикул в колонке A, наименование на русском в колонке B; одна запчасть на строку. Если артикул уже есть в базе, к акту прикрепится существующая запись.</p>
+          <div class="table-wrap"><table class="acts-table act-parts-table"><thead><tr><th>АРТИКУЛ</th><th>НАИМЕНОВАНИЕ НА РУССКОМ</th><th>ПОСТАВЩИК</th><th></th></tr></thead><tbody id="actPartsBody"></tbody></table></div>
+        </section>
+        <footer class="page-footer"><span>ABN Solution · локальная система управления заказами</span><span>Хранение актов и состава в базе данных</span></footer>
+      </main>
+    </div>
+    <div class="modal" id="createActModal" aria-hidden="true"><div class="modal-card"><button class="modal-close" id="closeCreateAct" aria-label="Закрыть">×</button><p class="eyebrow">НОВЫЙ ДОКУМЕНТ</p><h2>Добавить акт идентификации</h2><form id="createActForm"><label>Название акта<input name="name" maxlength="240" placeholder="Например, Акт идентификации № 12" required /></label><label class="file-drop">Файл акта <span class="optional">необязательно</span><input name="file" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png" /><span id="actFileName">Можно прикрепить PDF, документ, таблицу или изображение</span></label><p class="form-error" id="createActError"></p><div class="modal-actions"><button type="button" class="text-button" id="cancelCreateAct">Отмена</button><button class="primary-button" type="submit">Создать акт</button></div></form></div></div>
+    <div class="modal" id="partPickerModal" aria-hidden="true"><div class="modal-card picker-card"><button class="modal-close" id="closePartPicker" aria-label="Закрыть">×</button><p class="eyebrow">БАЗА ЗАПЧАСТЕЙ</p><h2>Добавить запчасть</h2><label>Поиск по артикулу или названию<input id="partSearch" type="search" placeholder="Начните вводить артикул" autocomplete="off" /></label><div class="part-picker-results" id="partPickerResults"><p class="empty-state">Введите артикул или название для поиска</p></div></div></div>
+    <div class="toast" id="toast" role="status"></div>
+    <script src="navigation.js"></script><script src="identification-acts.js"></script>
+  </body>
+</html>

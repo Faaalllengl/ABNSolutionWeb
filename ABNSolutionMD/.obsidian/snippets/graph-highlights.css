@@ -1,0 +1,10 @@
+/* Увеличиваем узлы с тегом #главная */
+.graph-view .links circle.tag-Главная,
+.graph-view .node.tag-Главная {
+    r: 12px !important;
+}
+
+/* Если Obsidian использует другой селектор */
+.graph-view .graph-node[data-tags*="главная"] {
+    transform: scale(2);
+}

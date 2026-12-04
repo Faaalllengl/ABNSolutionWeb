@@ -1,0 +1,51 @@
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+.mcp.json
+.vscode/mcp.json
+
+# Private keys, certificates, and credential exports
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.keystore
+*.jks
+*credentials*.json
+*secrets*.json
+
+# Local databases and database sidecar files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal
+
+# Local customer, order, supplier, and import data
+ClientsBase/
+Great Plains/
+IdentificationActs/
+BaseUpdate/
+DockGeneratorModule/
+
+# Local indexes, sessions, and workspace state
+.repowise/
+ABNSolutionMD/.obsidian/workspace.json
+
+# Runtime and generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+logs/
+*.log
+*.tmp
+*.bak
+~$*
