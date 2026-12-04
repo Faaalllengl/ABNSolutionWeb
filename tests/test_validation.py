@@ -26,6 +26,16 @@ class ValidationTests(unittest.TestCase):
         }]))["items"][0]
         self.assertEqual(item["total_price_usd"], 21.11)
 
+    def test_zero_weight_is_a_valid_filled_value(self):
+        order_item = validate_order_update(self.valid_order(items=[{
+            "order_item_id": 7, "product_name": "Part", "quantity": 2,
+            "unit_price_usd": 10, "unit_weight_kg": "0",
+        }]))["items"][0]
+        part = validate_part_update({"article": "GP-1", "original_name": "Washer", "unit_weight_kg": 0})
+        self.assertEqual(order_item["unit_weight_kg"], 0)
+        self.assertEqual(order_item["total_weight_kg"], 0)
+        self.assertEqual(part["unit_weight_kg"], 0)
+
     def test_order_status_is_not_part_of_normalized_order(self):
         normalized = validate_order_update(self.valid_order(status="deleted"))
         self.assertNotIn("status", normalized)

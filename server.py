@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-import cgi
 import copy
+import email.policy
 import json
+import mimetypes
 import os
 import re
 import shutil
 import sqlite3
+import time
+import zipfile
 import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
-import zipfile
 from datetime import datetime
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -24,10 +27,10 @@ import pdfplumber
 from docx import Document
 from docx.shared import Pt
 
-from api.request import query_params, read_json_body, request_path
+from api.request import MAX_JSON_BODY_BYTES, query_params, read_json_body, request_path
 from services.order_service import update_order
 from services.part_service import update_part
-from services.validation import ValidationError, validate_upload
+from services.validation import MAX_UPLOAD_BYTES, ValidationError, validate_upload
 
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +47,72 @@ BASE_HEADERS = ["Артикул", "Английское название", "Ру
 TRANSLATION_DICTIONARY = ROOT / "TranslationModule" / "Great_Plains_translation_dictionary.md"
 TRANSLATION_CACHE = {}
 DOCUMENT_TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
+MAX_DOCUMENT_UPLOAD_BYTES = MAX_UPLOAD_BYTES
+MAX_DATA_IMPORT_BYTES = MAX_UPLOAD_BYTES
+MAX_DATABASE_IMPORT_BYTES = 512 * 1024 * 1024  # No database import endpoint is currently exposed.
+MAX_TRANSLATION_ITEMS = 20
+TRANSLATION_REQUEST_TIMEOUT_SECONDS = 12
+TRANSLATION_OPERATION_TIMEOUT_SECONDS = 60
+REQUEST_READ_CHUNK_BYTES = 64 * 1024
+PUBLIC_STATIC_FILES = {
+    "index.html", "base.html", "order.html", "identification-acts.html",
+    "styles.css", "app.js", "base.js", "order.js",
+    "identification-acts.js", "navigation.js",
+}
+
+
+class MultipartPart:
+    def __init__(self, filename, value):
+        self.filename = filename
+        self.value = value.decode("utf-8", errors="replace")
+        self.file = BytesIO(value)
+
+
+class MultipartForm:
+    def __init__(self, fields):
+        self.fields = fields
+
+    def __contains__(self, name):
+        return name in self.fields
+
+    def __getitem__(self, name):
+        values = self.fields.get(name, [])
+        return values[0] if values else None
+
+    def getfirst(self, name, default=None):
+        value = self[name]
+        return value.value if value is not None else default
+
+
+def validate_upload_content(filename, content, allowed_extensions):
+    extension = Path(filename).suffix.lower()
+    if extension not in allowed_extensions:
+        raise ValidationError("Недопустимое расширение файла")
+    validate_upload(filename, len(content), extension=extension)
+
+    signatures = {
+        ".pdf": lambda data: data.startswith(b"%PDF-"),
+        ".jpg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        ".jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        ".png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
+        ".doc": lambda data: data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
+        ".xls": lambda data: data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
+    }
+    if extension in signatures and not signatures[extension](content):
+        raise ValidationError("Содержимое файла не соответствует расширению")
+    if extension in {".docx", ".xlsx"}:
+        try:
+            with zipfile.ZipFile(BytesIO(content)) as archive:
+                names = set(archive.namelist())
+                required = "word/document.xml" if extension == ".docx" else "xl/workbook.xml"
+                if "[Content_Types].xml" not in names or required not in names:
+                    raise ValidationError("Содержимое файла не соответствует расширению")
+                if len(names) > 5000 or sum(item.file_size for item in archive.infolist()) > 100 * 1024 * 1024:
+                    raise ValidationError("Архив документа слишком велик")
+                if archive.testzip() is not None:
+                    raise ValidationError("Архив документа повреждён")
+        except (OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
+            raise ValidationError("Файл не является корректным документом Office") from error
 def load_local_env():
     values = {}
     env_path = ROOT / ".env"
@@ -58,29 +127,38 @@ def load_local_env():
     return values
 
 
-def translate_part_name(original_name):
+def load_translation_settings():
+    env = load_local_env()
+    dictionary = TRANSLATION_DICTIONARY.read_text(encoding="utf-8") if TRANSLATION_DICTIONARY.is_file() else ""
+    return {
+        "api_key": env.get("GEMINI_API_KEY", ""),
+        "model": env.get("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+        "dictionary": dictionary,
+    }
+
+
+def translate_part_name(original_name, settings=None, timeout=TRANSLATION_REQUEST_TIMEOUT_SECONDS):
     original_name = clean_cell(original_name)
     if not original_name:
         return ""
     if original_name in TRANSLATION_CACHE:
         return TRANSLATION_CACHE[original_name]
-    env = load_local_env()
-    api_key = env.get("GEMINI_API_KEY", "")
+    settings = settings or load_translation_settings()
+    api_key = settings["api_key"]
     if not api_key:
         return ""
-    dictionary = TRANSLATION_DICTIONARY.read_text(encoding="utf-8") if TRANSLATION_DICTIONARY.is_file() else ""
     prompt = ("Ты переводишь технические названия запчастей Great Plains с английского на русский. "
               "Используй терминологию из словаря. Верни только одно краткое русское название "
-              "запчасти, без кавычек, пояснений и вариантов перевода.\n\nСЛОВАРЬ:\n" + dictionary +
+              "запчасти, без кавычек, пояснений и вариантов перевода.\n\nСЛОВАРЬ:\n" + settings["dictionary"] +
               "\n\nАНГЛИЙСКОЕ НАЗВАНИЕ:\n" + original_name)
-    model = env.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+    model = settings["model"]
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model, safe='.-')}:generateContent?key={urllib.parse.quote(api_key)}"
     request = urllib.request.Request(endpoint, data=json.dumps({
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": 120},
     }, ensure_ascii=False).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=45) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
         translated = clean_cell(payload["candidates"][0]["content"]["parts"][0]["text"]).strip(" \t\r\n\"'")
         TRANSLATION_CACHE[original_name] = translated
@@ -88,6 +166,57 @@ def translate_part_name(original_name):
     except (urllib.error.HTTPError, urllib.error.URLError, KeyError, IndexError, json.JSONDecodeError, TimeoutError) as error:
         print(f"Gemini translation skipped for {original_name!r}: {error}")
         return ""
+
+
+def translate_order_items(conn, order_id):
+    items = [dict(row) for row in conn.execute("""SELECT oi.*,
+        (SELECT GROUP_CONCAT(a.name, ' · ') FROM identification_act_parts ap
+         JOIN identification_acts a ON a.act_id=ap.act_id WHERE ap.part_id=oi.part_id) identification_act_names
+        FROM order_items oi WHERE oi.order_id=? ORDER BY oi.line_number""", (order_id,))]
+    pending = [item for item in items if not clean_cell(item.get("russian_name"))]
+    if len(pending) > MAX_TRANSLATION_ITEMS:
+        raise ValueError(f"За один запуск можно перевести не более {MAX_TRANSLATION_ITEMS} позиций. Разделите заказ и повторите.")
+    if not pending:
+        return {"translated": 0, "failed": 0, "timed_out": False, "items": items}
+
+    deadline = time.monotonic() + TRANSLATION_OPERATION_TIMEOUT_SECONDS
+    settings = load_translation_settings()
+    translated_count = 0
+    failed_count = 0
+    timed_out = False
+    for index, item in enumerate(pending):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            failed_count += len(pending) - index
+            timed_out = True
+            break
+        translated = translate_part_name(
+            item.get("product_name", ""), settings,
+            timeout=min(TRANSLATION_REQUEST_TIMEOUT_SECONDS, remaining),
+        )
+        expired = time.monotonic() >= deadline
+        if not translated:
+            failed_count += 1
+            if expired:
+                failed_count += len(pending) - index - 1
+                timed_out = True
+                break
+            continue
+        conn.execute("UPDATE order_items SET russian_name=? WHERE order_item_id=? AND order_id=?", (translated, item["order_item_id"], order_id))
+        if item.get("part_id"):
+            conn.execute("UPDATE parts SET russian_name=? WHERE part_id=? AND COALESCE(trim(russian_name), '')=''", (translated, item["part_id"]))
+        item["russian_name"] = translated
+        translated_count += 1
+        if expired:
+            failed_count += len(pending) - index - 1
+            timed_out = True
+            break
+    return {
+        "translated": translated_count,
+        "failed": failed_count,
+        "timed_out": timed_out,
+        "items": items,
+    }
 
 
 def db_connection():
@@ -595,7 +724,8 @@ def generate_packing_list(order, items, client, output_path):
         sheet.cell(row, 2).value = item.get("russian_name") or item.get("product_name") or ""
         sheet.cell(row, 3).value = item.get("tnved_code") or ""
         sheet.cell(row, 5).value = float(item.get("quantity") or 0)
-        sheet.cell(row, 6).value = item.get("unit_weight_kg") or None
+        weight = item.get("unit_weight_kg")
+        sheet.cell(row, 6).value = weight if weight not in (None, "") else None
         sheet.cell(row, 7).value = f"=E{row}*F{row}"
     sheet.cell(total_row, 1).value = "Вес нетто, кг. / Net weight, kg:"
     sheet.cell(total_row, 7).value = f"=SUM(G16:G{total_row - 1})"
@@ -752,6 +882,136 @@ def generate_documents(order_id, conn):
 class Handler(BaseHTTPRequestHandler):
     server_version = "ABNSolution/1.0"
 
+    def _content_length(self, limit):
+        raw_length = self.headers.get("Content-Length")
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            self.send_json({"error": "Transfer-Encoding не поддерживается"}, 400)
+            return None
+        if raw_length is None:
+            self.close_connection = True
+            self.send_json({"error": "Требуется Content-Length"}, 411)
+            return None
+        if not raw_length.isascii() or not raw_length.isdecimal():
+            self.close_connection = True
+            self.send_json({"error": "Некорректный Content-Length"}, 400)
+            return None
+        if len(raw_length) > 12:
+            self.close_connection = True
+            self.send_json({"error": "Размер тела запроса превышает лимит"}, 413)
+            return None
+        length = int(raw_length)
+        if length > limit:
+            self.close_connection = True
+            self.send_json({"error": "Размер тела запроса превышает лимит"}, 413)
+            return None
+        return length
+
+    def _read_request_body(self, limit):
+        length = self._content_length(limit)
+        if length is None:
+            return None
+        chunks = []
+        remaining = length
+        while remaining:
+            chunk = self.rfile.read(min(remaining, REQUEST_READ_CHUNK_BYTES))
+            if not chunk:
+                self.close_connection = True
+                self.send_json({"error": "Тело запроса прочитано не полностью"}, 400)
+                return None
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def _read_multipart_form(self, limit):
+        body = self._read_request_body(limit)
+        if body is None:
+            return None
+        content_type = self.headers.get("Content-Type", "")
+        try:
+            header = b"MIME-Version: 1.0\r\n" + f"Content-Type: {content_type}\r\n\r\n".encode("ascii", errors="strict")
+            message = BytesParser(policy=email.policy.default).parsebytes(header + body)
+        except (UnicodeError, ValueError, AssertionError):
+            self.send_json({"error": "Некорректное multipart-тело"}, 400)
+            return None
+        if message.get_content_type() != "multipart/form-data" or not message.is_multipart():
+            self.send_json({"error": "Некорректное multipart-тело"}, 400)
+            return None
+        fields = {}
+        for index, part in enumerate(message.iter_parts(), 1):
+            if index > 32 or part.get_content_disposition() != "form-data":
+                self.send_json({"error": "Недопустимое количество или формат частей multipart"}, 400)
+                return None
+            name = part.get_param("name", header="content-disposition")
+            if not name:
+                self.send_json({"error": "Multipart-часть не содержит имени поля"}, 400)
+                return None
+            value = part.get_payload(decode=True) or b""
+            fields.setdefault(name, []).append(MultipartPart(part.get_filename(), value))
+        return MultipartForm(fields)
+
+    def _validated_upload_bytes(self, upload, allowed_extensions):
+        content = upload.file.getvalue()
+        validate_upload_content(upload.filename, content, allowed_extensions)
+        return content
+
+    def _check_mutation_source(self):
+        port = self.server.server_port
+        allowed_hosts = {"127.0.0.1", "localhost"}
+
+        def allowed_url(value, require_origin=False):
+            try:
+                parsed = urllib.parse.urlsplit(value)
+                if (
+                    parsed.scheme.lower() != "http"
+                    or parsed.hostname not in allowed_hosts
+                    or parsed.port != port
+                    or parsed.username is not None
+                    or parsed.password is not None
+                ):
+                    return False
+                if require_origin and (parsed.path or parsed.query or parsed.fragment):
+                    return False
+                return True
+            except (AttributeError, ValueError):
+                return False
+
+        host = self.headers.get("Host", "")
+        if not allowed_url(f"http://{host}", require_origin=True):
+            self.send_json({"error": "Недопустимый Host"}, 403)
+            return False
+
+        origin = self.headers.get("Origin")
+        source = origin if origin is not None else self.headers.get("Referer", "")
+        if not source or not allowed_url(source, require_origin=origin is not None):
+            self.send_json({"error": "Недопустимый источник запроса"}, 403)
+            return False
+
+        path = urlparse(self.path).path
+        bodyless = (
+            self.command == "DELETE"
+            or self.command == "POST" and re.fullmatch(r"/api/orders/\d+/(?:generate-documents|translate)", path)
+        )
+        if bodyless:
+            return True
+        is_multipart = (
+            path in {"/api/orders/import", "/api/base-update/import"}
+            or re.fullmatch(r"/api/orders/\d+/(?:documents|identification-targets/import)", path)
+            or re.fullmatch(r"/api/identification-acts/\d+/import", path)
+        )
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        expected = "multipart/form-data" if is_multipart else "application/json"
+        if content_type != expected:
+            self.send_json({"error": f"Content-Type должен быть {expected}"}, 415)
+            return False
+        if is_multipart:
+            limit = MAX_DOCUMENT_UPLOAD_BYTES if re.fullmatch(r"/api/orders/\d+/documents", path) else MAX_DATA_IMPORT_BYTES
+        else:
+            limit = MAX_JSON_BODY_BYTES
+        if self._content_length(limit) is None:
+            return False
+        return True
+
     def send_json(self, payload, status=200):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -761,7 +1021,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        request_target = urlparse(self.path)
+        path = request_target.path
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -846,35 +1107,60 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/":
             path = "/index.html"
-        file_path = (ROOT / path.lstrip("/")).resolve()
-        if ROOT not in file_path.parents and file_path != ROOT:
-            self.send_error(403)
+        if (
+            request_target.scheme or request_target.netloc
+            or "%" in path or "\x00" in path or "\\" in path or ":" in path
+            or not path.startswith("/") or path.startswith("//")
+            or any(part == ".." for part in path.split("/"))
+        ):
+            self.send_error(404)
             return
-        if file_path.is_file():
-            content_type = "text/html; charset=utf-8" if file_path.suffix == ".html" else "text/css; charset=utf-8" if file_path.suffix == ".css" else "application/javascript; charset=utf-8"
-            body = file_path.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
+        requested_name = path[1:]
+        public_names = {name.casefold(): name for name in PUBLIC_STATIC_FILES}
+        canonical_name = public_names.get(requested_name.casefold())
+        if canonical_name:
+            root = ROOT.resolve()
+            file_path = root / canonical_name
+            try:
+                resolved_path = file_path.resolve(strict=True)
+            except OSError:
+                resolved_path = None
+            if (
+                not file_path.is_symlink()
+                and resolved_path is not None
+                and resolved_path.parent == root
+                and resolved_path.is_file()
+            ):
+                body = resolved_path.read_bytes()
+                content_type = mimetypes.guess_type(canonical_name)[0] or "application/octet-stream"
+                if canonical_name.endswith((".html", ".css", ".js")):
+                    content_type += "; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
         self.send_error(404)
 
     def do_POST(self):
+        if not self._check_mutation_source():
+            return
         path = urlparse(self.path).path
         target_import_match = re.fullmatch(r"/api/orders/(\d+)/identification-targets/import", path)
         if target_import_match:
             order_id = int(target_import_match.group(1))
-            form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
+            form = self._read_multipart_form(MAX_DATA_IMPORT_BYTES)
+            if form is None:
+                return
             upload = form["file"] if "file" in form else None
             if upload is None or not getattr(upload, "filename", None):
                 self.send_json({"error": "Выберите Excel-файл .xlsx"}, 400)
                 return
             try:
                 original_name = Path(upload.filename).name
-                validate_upload(original_name, int(self.headers.get("Content-Length", 0) or 0), extension=".xlsx")
-                workbook = load_workbook(BytesIO(upload.file.read()), read_only=True, data_only=True)
+                workbook_bytes = self._validated_upload_bytes(upload, {".xlsx"})
+                workbook = load_workbook(BytesIO(workbook_bytes), read_only=True, data_only=True)
                 sheet = workbook.active
                 articles = []
                 seen_articles = set()
@@ -958,19 +1244,21 @@ class Handler(BaseHTTPRequestHandler):
         act_import_match = re.fullmatch(r"/api/identification-acts/(\d+)/import", path)
         if act_import_match:
             act_id = int(act_import_match.group(1))
-            form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
+            form = self._read_multipart_form(MAX_DATA_IMPORT_BYTES)
+            if form is None:
+                return
             upload = form["file"] if "file" in form else None
             if upload is None or not getattr(upload, "filename", None):
                 self.send_json({"error": "Выберите XLSX-файл"}, 400)
                 return
             temp = IDENTIFICATION_ACTS_DIR / f".import-{uuid.uuid4().hex}.xlsx"
             try:
-                validate_upload(upload.filename, int(self.headers.get("Content-Length", 0) or 0), extension=".xlsx")
+                upload_bytes = self._validated_upload_bytes(upload, {".xlsx"})
                 with db_connection() as conn:
                     if not conn.execute("SELECT 1 FROM identification_acts WHERE act_id=?", (act_id,)).fetchone():
                         self.send_json({"error": "Акт идентификации не найден"}, 404)
                         return
-                    temp.write_bytes(upload.file.read())
+                    temp.write_bytes(upload_bytes)
                     workbook = load_workbook(temp, read_only=True, data_only=True)
                     sheet = workbook.active
                     rows = list(sheet.iter_rows(values_only=True))
@@ -1033,33 +1321,20 @@ class Handler(BaseHTTPRequestHandler):
                     if not conn.execute("SELECT 1 FROM orders WHERE order_id=?", (order_id,)).fetchone():
                         self.send_json({"error": "Заказ не найден"}, 404)
                         return
-                    items = [dict(row) for row in conn.execute("""SELECT oi.*,
-                        (SELECT GROUP_CONCAT(a.name, ' · ') FROM identification_act_parts ap
-                         JOIN identification_acts a ON a.act_id=ap.act_id WHERE ap.part_id=oi.part_id) identification_act_names
-                        FROM order_items oi WHERE oi.order_id=? ORDER BY oi.line_number""", (order_id,))]
-                    translated_count = 0
-                    failed_count = 0
-                    for item in items:
-                        if clean_cell(item.get("russian_name")):
-                            continue
-                        translated = translate_part_name(item.get("product_name", ""))
-                        if not translated:
-                            failed_count += 1
-                            continue
-                        conn.execute("UPDATE order_items SET russian_name=? WHERE order_item_id=? AND order_id=?", (translated, item["order_item_id"], order_id))
-                        if item.get("part_id"):
-                            conn.execute("UPDATE parts SET russian_name=? WHERE part_id=? AND COALESCE(trim(russian_name), '')=''", (translated, item["part_id"]))
-                        item["russian_name"] = translated
-                        translated_count += 1
+                    result = translate_order_items(conn, order_id)
                     conn.commit()
-                self.send_json({"ok": True, "translated": translated_count, "failed": failed_count, "items": items})
+                if result["timed_out"]:
+                    result["message"] = f"Перевод прерван по лимиту времени; не переведено позиций: {result['failed']}. Запустите перевод ещё раз."
+                self.send_json({"ok": True, **result})
             except Exception as error:
                 self.send_json({"error": str(error)}, 400)
             return
         document_match = re.fullmatch(r"/api/orders/(\d+)/documents", path)
         if document_match:
             order_id = int(document_match.group(1))
-            form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
+            form = self._read_multipart_form(MAX_DOCUMENT_UPLOAD_BYTES)
+            if form is None:
+                return
             upload = form["file"] if "file" in form else None
             document_type = str(form.getfirst("document_type") or "other").strip()
             allowed_types = {"contract_signed", "gtd", "permit", "other"}
@@ -1069,14 +1344,15 @@ class Handler(BaseHTTPRequestHandler):
             if upload is None or not getattr(upload, "filename", None):
                 self.send_json({"error": "Выберите файл"}, 400)
                 return
-            content_length = int(self.headers.get("Content-Length", 0) or 0)
-            if content_length > 25 * 1024 * 1024:
-                self.send_json({"error": "Размер файла не должен превышать 25 МБ"}, 400)
-                return
             original_name = Path(upload.filename).name
             filename = safe_filename(original_name)
             if not filename or Path(filename).suffix.lower() not in {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png"}:
                 self.send_json({"error": "Поддерживаются PDF, DOCX, XLSX и изображения"}, 400)
+                return
+            try:
+                upload_bytes = self._validated_upload_bytes(upload, {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png"})
+            except ValidationError as error:
+                self.send_json({"error": str(error)}, 400)
                 return
             try:
                 with db_connection() as conn:
@@ -1092,7 +1368,7 @@ class Handler(BaseHTTPRequestHandler):
                     destination = folder / filename
                     if destination.exists():
                         destination = folder / f"{destination.stem}_{uuid.uuid4().hex[:8]}{destination.suffix}"
-                    destination.write_bytes(upload.file.read())
+                    destination.write_bytes(upload_bytes)
                     conn.execute("INSERT INTO documents (order_id, document_type, file_name, file_path) VALUES (?, ?, ?, ?)", (order_id, document_type, destination.name, str(destination)))
                     conn.commit()
                 self.send_json({"ok": True, "file_name": destination.name})
@@ -1101,8 +1377,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/base-update/template":
             try:
-                length = int(self.headers.get("Content-Length", 0))
-                payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                payload = read_json_body(self)
                 mode = payload.get("mode", "new")
                 if mode == "missing":
                     with db_connection() as conn:
@@ -1119,20 +1394,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(error)}, 400)
             return
         if path == "/api/base-update/import":
-            form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
+            form = self._read_multipart_form(MAX_DATA_IMPORT_BYTES)
+            if form is None:
+                return
             upload = form["file"] if "file" in form else None
             if upload is None or not getattr(upload, "filename", None):
                 self.send_json({"error": "Выберите XLSX-файл"}, 400)
                 return
             try:
-                validate_upload(upload.filename, int(self.headers.get("Content-Length", 0) or 0), extension=".xlsx")
+                upload_bytes = self._validated_upload_bytes(upload, {".xlsx"})
             except ValidationError as error:
                 self.send_json({"error": str(error)}, 400)
                 return
             temp = BASE_UPDATE_DIR / f".import-{uuid.uuid4().hex}.xlsx"
             try:
                 BASE_UPDATE_DIR.mkdir(exist_ok=True)
-                temp.write_bytes(upload.file.read())
+                temp.write_bytes(upload_bytes)
                 rows = import_base_update(temp)
                 with db_connection() as conn:
                     supplier = conn.execute("SELECT supplier_id FROM suppliers WHERE name=?", (SUPPLIER_NAME,)).fetchone()
@@ -1159,13 +1436,15 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/orders/import":
             self.send_error(404)
             return
-        form = cgi.FieldStorage(fp=self.rfile, headers=self.headers, environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", "")})
+        form = self._read_multipart_form(MAX_DATA_IMPORT_BYTES)
+        if form is None:
+            return
         upload = form["file"] if "file" in form else None
         if upload is None or not getattr(upload, "filename", None):
             self.send_json({"error": "Выберите PDF-файл"}, 400)
             return
         try:
-            validate_upload(upload.filename, int(self.headers.get("Content-Length", 0) or 0), extension=".pdf")
+            upload_bytes = self._validated_upload_bytes(upload, {".pdf"})
         except ValidationError as error:
             self.send_json({"error": str(error)}, 400)
             return
@@ -1181,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": "Укажите клиента, номер контракта и дату контракта"}, 400)
             return
         temp = ROOT / "data" / f".upload-{uuid.uuid4().hex}.pdf"
-        temp.write_bytes(upload.file.read())
+        temp.write_bytes(upload_bytes)
         try:
             with db_connection() as conn:
                 rows = enrich_rows(parse_pdf(temp), conn)
@@ -1194,7 +1473,7 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     conn.execute(
                         "INSERT OR IGNORE INTO parts (supplier_id, article, original_name, russian_name, unit_weight_kg, tnved_code, oktru_code, is_unconfirmed) VALUES (?,?,?,?,?,?,?,1)",
-                        (supplier["supplier_id"], item["article"], item["description"] or item["article"], item.get("russian_name") or None, item.get("unit_weight_kg") or None, item.get("tnved_code") or None, item.get("oktru_code") or None),
+                        (supplier["supplier_id"], item["article"], item["description"] or item["article"], item.get("russian_name") or None, item.get("unit_weight_kg") if item.get("unit_weight_kg") not in (None, "") else None, item.get("tnved_code") or None, item.get("oktru_code") or None),
                     )
                     part = conn.execute("SELECT part_id FROM parts WHERE upper(trim(article)) = upper(trim(?))", (item["article"],)).fetchone()
                     item["part_id"] = part["part_id"] if part else None
@@ -1212,7 +1491,7 @@ class Handler(BaseHTTPRequestHandler):
                 for index, item in enumerate(rows, 1):
                     conn.execute(
                         "INSERT INTO order_items (order_id,line_number,part_id,product_name,article,quantity,unit_price_usd,total_price_usd,unit_weight_kg,total_weight_kg,tnved_code,oktru_code,russian_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (order_id, index, item["part_id"], item["description"], item["article"], item["quantity"], item["unit_price_usd"], item["total_price_usd"], item["unit_weight_kg"] or None, item["total_weight_kg"], item["tnved_code"] or None, item["oktru_code"] or None, item["russian_name"] or None),
+                        (order_id, index, item["part_id"], item["description"], item["article"], item["quantity"], item["unit_price_usd"], item["total_price_usd"], item["unit_weight_kg"] if item["unit_weight_kg"] not in (None, "") else None, item["total_weight_kg"], item["tnved_code"] or None, item["oktru_code"] or None, item["russian_name"] or None),
                     )
                 conn.execute("INSERT INTO documents (order_id, document_type, file_name, file_path) VALUES (?, 'other', ?, ?)", (order_id, Path(upload.filename).name, str(original_path)))
                 conn.commit()
@@ -1225,6 +1504,8 @@ class Handler(BaseHTTPRequestHandler):
             temp.unlink(missing_ok=True)
 
     def do_PUT(self):
+        if not self._check_mutation_source():
+            return
         target_match = re.fullmatch(r"/api/orders/(\d+)/identification-targets", request_path(self.path))
         if target_match:
             order_id = int(target_match.group(1))
@@ -1308,6 +1589,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(error)}, 400)
 
     def do_DELETE(self):
+        if not self._check_mutation_source():
+            return
         order_item_match = re.fullmatch(r"/api/orders/(\d+)/items/(\d+)", urlparse(self.path).path)
         if order_item_match:
             order_id, order_item_id = map(int, order_item_match.groups())
@@ -1375,6 +1658,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "folder_deleted": bool(folder)})
         except Exception as error:
             self.send_json({"error": str(error)}, 400)
+
+    def do_PATCH(self):
+        if not self._check_mutation_source():
+            return
+        self.send_error(405, "PATCH is not supported")
 
 
 if __name__ == "__main__":

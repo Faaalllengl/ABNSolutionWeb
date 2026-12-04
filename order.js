@@ -3,6 +3,7 @@ let identificationSelection = new Set();
 const showToast = (message) => { toast.textContent = message; toast.classList.add('show'); clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => toast.classList.remove('show'), 3200); };
 const money = (n) => `$${Number(n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const missingNumber = (value) => value === null || value === undefined || (typeof value === 'string' && value.trim() === '') || Number.isNaN(Number(value));
 const tableColumns = [
   ['row_number', '№'], ['russian_name', 'Русское название'], ['product_name', 'Английское название'], ['article', 'Артикул'],
   ['quantity', 'Количество'], ['unit_price_usd', 'Цена USD'], ['total_price_usd', 'Сумма USD'], ['unit_weight_kg', 'Вес, кг'],
@@ -18,7 +19,7 @@ function applyTableColumns() {
 function filteredItems() {
   const query = tableView.query.trim().toLocaleLowerCase('ru');
   let items = order.items.filter((item) => {
-    const missing = !item.russian_name || !Number(item.unit_weight_kg) || !item.tnved_code;
+    const missing = !item.russian_name || missingNumber(item.unit_weight_kg) || !item.tnved_code;
     const hasAct = Boolean(String(item.identification_act_names || '').trim());
     if (tableView.completeness === 'incomplete' && !missing) return false;
     if (tableView.completeness === 'complete' && missing) return false;
@@ -56,7 +57,7 @@ function renderItems() {
   const items = filteredItems();
   qs('#itemsCount').textContent = items.length === order.items.length ? `${order.items.length} позиций` : `${items.length} из ${order.items.length} позиций`;
   qs('#itemsBody').innerHTML = items.map((item, i) => `<tr class="${Number(item.requires_identification_act) ? (item.identification_act_names ? 'identification-target-complete' : 'identification-target-missing') : ''}" data-id="${item.order_item_id}"><td data-column="row_number">${i+1}</td><td data-column="russian_name"><input class="cell-input" data-key="russian_name" value="${esc(item.russian_name)}" placeholder="Заполнить"></td><td data-column="product_name" class="english-name">${esc(item.product_name)}</td><td data-column="article" class="article">${esc(item.article)}</td><td data-column="quantity"><input class="cell-input number" data-key="quantity" type="number" min="0" step="any" value="${item.quantity}"></td><td data-column="unit_price_usd"><input class="cell-input number" data-key="unit_price_usd" type="number" min="0" step="0.01" value="${item.unit_price_usd}"></td><td data-column="total_price_usd" class="line-total">${money(item.total_price_usd)}</td><td data-column="unit_weight_kg"><input class="cell-input number" data-key="unit_weight_kg" type="number" min="0" step="0.001" value="${item.unit_weight_kg ?? ''}" placeholder="—"></td><td data-column="tnved_code"><input class="cell-input" data-key="tnved_code" value="${esc(item.tnved_code)}" placeholder="Заполнить"></td><td data-column="identification_act_names" class="act-name-cell">${item.identification_act_names ? esc(item.identification_act_names) : '<span class="muted">—</span>'}</td><td data-column="oktru_code"><input class="cell-input" data-key="oktru_code" value="${esc(item.oktru_code)}" placeholder="—"></td><td><button class="order-delete order-item-delete" type="button" data-delete-order-item="${item.order_item_id}" aria-label="Удалить ${esc(item.russian_name || item.product_name || item.article)} из этого заказа" title="Удалить из заказа">×</button></td></tr>`).join('') || '<tr><td class="table-empty" colspan="12">По заданным условиям позиции не найдены</td></tr>';
-  qs('#missingHint').textContent = order.items.filter((x) => !x.russian_name || !x.unit_weight_kg || !x.tnved_code).length ? 'Есть поля для заполнения' : '';
+  qs('#missingHint').textContent = order.items.filter((x) => !x.russian_name || missingNumber(x.unit_weight_kg) || !x.tnved_code).length ? 'Есть поля для заполнения' : '';
   document.querySelectorAll('.cell-input').forEach((input) => input.addEventListener('input', updateItem));
   document.querySelectorAll('[data-delete-order-item]').forEach((button) => button.addEventListener('click', removeOrderItem));
   document.querySelectorAll('.table-sort').forEach((button) => {
@@ -206,15 +207,22 @@ async function loadClients() {
 
 async function translateOrder() {
   const button = qs('#translateOrder'); button.disabled = true; button.querySelector('span').textContent = 'Переводим…';
-  try { const response = await fetch(`/api/orders/${order.order_id}/translate`, {method:'POST'}); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось перевести позиции'); order.items = data.items; renderItems(); showToast(data.translated ? `Переведено позиций: ${data.translated}` : 'Новых позиций для перевода нет'); if (data.failed) showToast(`Не удалось перевести: ${data.failed}`); }
+  try { const response = await fetch(`/api/orders/${order.order_id}/translate`, {method:'POST'}); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось перевести позиции'); order.items = data.items; renderItems(); showToast(data.message || (data.translated ? `Переведено позиций: ${data.translated}` : 'Новых позиций для перевода нет')); if (data.failed && !data.timed_out) showToast(`Не удалось перевести: ${data.failed}`); }
   catch (error) { showToast(error.message); } finally { button.disabled = false; button.querySelector('span').textContent = 'Перевести доступные позиции'; }
 }
 
 async function save() {
   const button = qs('#saveOrder'); button.disabled = true;
   order.name = qs('#orderName').value; order.order_date = qs('#orderDate').value; order.client_id = qs('#orderClient').value ? Number(qs('#orderClient').value) : null; order.contract_number = qs('#contractNumber').value.trim(); order.contract_date = qs('#contractDate').value; order.delivery_city = qs('#deliveryCity').value.trim() || 'Уральск'; order.packing = qs('#packing').value.trim() || 'Коробка';
-  const response = await fetch(`/api/orders/${order.order_id}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(order)}); button.disabled = false;
-  if (!response.ok) { showToast('Не удалось сохранить изменения'); return; } qs('#saveState').textContent = 'Сохранено только что'; showToast('Изменения сохранены'); renderDocumentSummary();
+  try {
+    const response = await fetch(`/api/orders/${order.order_id}`, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(order)});
+    if (!response.ok) throw new Error('Не удалось сохранить изменения');
+    qs('#saveState').textContent = 'Сохранено только что'; showToast('Изменения сохранены'); renderDocumentSummary();
+  } catch {
+    showToast('Не удалось сохранить изменения. Проверьте соединение и попробуйте снова.');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function generateDocuments() {
